@@ -106,10 +106,6 @@ visitorLogSchema.index({
   "timestamps.serverReceived": -1,
 });
 visitorLogSchema.index({ fingerprint: 1, "timestamps.serverReceived": -1 });
-visitorLogSchema.index({
-  "anomalies.severity": 1,
-  "timestamps.serverReceived": -1,
-});
 visitorLogSchema.index({ "location.country": 1 });
 
 // TTL index - auto-delete after 90 days (GDPR compliance)

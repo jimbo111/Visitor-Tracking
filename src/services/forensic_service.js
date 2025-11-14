@@ -4,14 +4,6 @@ import ipUtil from "../utils/ip_util.js";
 import VisitorLog from "../models/visitor_model.js";
 import Anomaly from "../models/anomaly_model.js";
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
-import { dirname } from "path";
-
-// For __dirname equivalent in ES modules
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 class ForensicService {
   /**
@@ -164,14 +156,9 @@ class ForensicService {
       // Create VisitorLog with anomaly references
       await VisitorLog.create(visitorData);
 
-      // Also log to file for redundancy (in case DB is compromised)
-      // this.logToFile(forensicData);
-
       return true;
     } catch (error) {
       console.error("Failed to store forensic data:", error);
-      // Always log to file as backup
-      // this.logToFile(forensicData);
       throw error;
     }
   }
@@ -295,25 +282,6 @@ class ForensicService {
     ].join("|");
 
     return crypto.createHash("sha256").update(dataToSign).digest("hex");
-  }
-
-  /**
-   * Log to file for backup/audit trail
-   */
-  logToFile(forensicData) {
-    const logDir = path.join(__dirname, "../../logs/forensic");
-    const logFile = path.join(
-      logDir,
-      `forensic-${new Date().toISOString().split("T")[0]}.jsonl`
-    );
-
-    // Create directory if not exists
-    if (!fs.existsSync(logDir)) {
-      fs.mkdirSync(logDir, { recursive: true });
-    }
-
-    // Append to JSONL file (one JSON object per line)
-    fs.appendFileSync(logFile, JSON.stringify(forensicData) + "\n");
   }
 }
 

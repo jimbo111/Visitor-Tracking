@@ -36,14 +36,14 @@ export const validateOrigin = (req, res, next) => {
     return next();
   }
 
-  const allowedOrigins = ["https://sanggkim.com", "https://www.sanggkim.com"];
+  const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(",").map(o => o.trim()) || [];
 
   const origin = req.headers["origin"];
 
   // Allow if no origin (for testing with Postman/curl)
-  // if (!origin) {
-  //   return next();
-  // }
+  if (!origin) {
+    return next();
+  }
 
   // Check if origin is allowed
   if (allowedOrigins.includes(origin)) {
@@ -61,20 +61,57 @@ export const validateOrigin = (req, res, next) => {
 };
 
 /**
- * Sanitize input data
+ * Sanitize and validate input data
  */
 export const sanitizeInput = (req, res, next) => {
-  if (req.body) {
-    // Sanitize string fields
-    Object.keys(req.body).forEach((key) => {
-      if (typeof req.body[key] === "string") {
-        // Remove potentially dangerous characters
-        req.body[key] = req.body[key]
-          .replace(/[<>\"']/g, "")
-          .substring(0, 1000); // Limit length
-      }
+  if (!req.body || typeof req.body !== "object") {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body",
     });
   }
+
+  // Validate and sanitize each field
+  const validatedBody = {};
+
+  // Define allowed fields and their types
+  const allowedFields = {
+    sessionId: "string",
+    timezone: "string",
+    timezoneOffset: "number",
+    screenResolution: "string",
+    platform: "string",
+    canvasFingerprint: "string",
+    webglFingerprint: "string",
+    audioFingerprint: "string",
+    clientTimestamp: "string",
+  };
+
+  Object.keys(req.body).forEach((key) => {
+    // Only allow whitelisted fields
+    if (!allowedFields[key]) {
+      return; // Skip unknown fields
+    }
+
+    const value = req.body[key];
+    const expectedType = allowedFields[key];
+
+    // Type validation
+    if (expectedType === "string" && typeof value === "string") {
+      // Sanitize strings: remove dangerous characters and limit length
+      validatedBody[key] = value
+        .replace(/[<>\"'`]/g, "")
+        .substring(0, 5000); // Increased limit for fingerprints
+    } else if (expectedType === "number" && typeof value === "number") {
+      // Validate numbers are within reasonable bounds
+      if (isFinite(value)) {
+        validatedBody[key] = value;
+      }
+    }
+  });
+
+  // Replace body with validated data
+  req.body = validatedBody;
 
   next();
 };

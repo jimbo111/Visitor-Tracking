@@ -7,6 +7,23 @@ class GeolocationService {
       process.env.IPSTACK_API_KEY || process.env.IPGEOLOCATION_API_KEY;
     this.cacheTimeout = 3600000; // 1 hour cache
     this.cache = new Map();
+
+    // Periodic cache cleanup to prevent memory leaks
+    this.startCacheCleanup();
+  }
+
+  /**
+   * Start periodic cache cleanup
+   */
+  startCacheCleanup() {
+    setInterval(() => {
+      const now = Date.now();
+      for (const [ip, entry] of this.cache.entries()) {
+        if (now - entry.timestamp > this.cacheTimeout) {
+          this.cache.delete(ip);
+        }
+      }
+    }, this.cacheTimeout); // Run cleanup every hour
   }
 
   /**
@@ -27,7 +44,7 @@ class GeolocationService {
     try {
       // Option 1: ipstack API
       const response = await axios.get(
-        `http://api.ipstack.com/${ip}?access_key=${this.apiKey}`,
+        `https://api.ipstack.com/${ip}?access_key=${this.apiKey}`,
         { timeout: 5000 }
       );
 
