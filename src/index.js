@@ -2,7 +2,7 @@ import express from "express";
 import mongoose from "mongoose";
 import cors from "cors";
 import dotenv from "dotenv";
-import visitorController from "./controllers/visitor_controller.js";
+import visitorController from "./controller/visitor_controller.js";
 import {
   rateLimiter,
   validateOrigin,
