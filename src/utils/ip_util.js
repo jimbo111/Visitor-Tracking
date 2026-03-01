@@ -6,7 +6,7 @@ class IPUtil {
     const forwardedFor = req.headers["x-forwarded-for"];
     const realIP = req.headers["x-real-ip"];
     const cfConnectingIP = req.headers["cf-connecting-ip"];
-    const directIP = req.socket.remoteAddress || req.connection.remoteAddress;
+    const directIP = req.socket?.remoteAddress;
 
     let clientIP = directIP;
     let proxyChain = [];

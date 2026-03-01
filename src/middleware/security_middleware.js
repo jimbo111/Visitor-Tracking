@@ -1,4 +1,5 @@
 import rateLimit from "express-rate-limit";
+import ipUtil from "../utils/ip_util.js";
 
 /**
  * Rate limiter for forensic endpoint
@@ -10,18 +11,15 @@ export const rateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 
-  // Custom key generator (use fingerprint if available)
+  // Use centralized IP extraction for consistency
   keyGenerator: (req) => {
-    return (
-      req.headers["x-forwarded-for"]?.split(",")[0] || req.socket.remoteAddress
-    );
+    return ipUtil.extractIPData(req).clientIP || req.socket?.remoteAddress;
   },
 
   // Skip rate limit for trusted IPs (optional)
   skip: (req) => {
     const trustedIPs = process.env.TRUSTED_IPS?.split(",") || [];
-    const clientIP =
-      req.headers["x-forwarded-for"]?.split(",")[0] || req.socket.remoteAddress;
+    const clientIP = ipUtil.extractIPData(req).clientIP;
     return trustedIPs.includes(clientIP);
   },
 });
