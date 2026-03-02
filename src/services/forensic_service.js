@@ -137,13 +137,22 @@ class ForensicService {
    * Creates Anomaly documents first, then VisitorLog with references
    */
   async storeForensicData(forensicData) {
+    // Attempt transactional write for atomicity; fall back to non-transactional
+    // writes when running against standalone MongoDB (no replica set).
+    const useTransaction = await this.#canUseTransactions();
+
+    if (useTransaction) {
+      return this.#storeWithTransaction(forensicData);
+    }
+    return this.#storeWithoutTransaction(forensicData);
+  }
+
+  async #storeWithTransaction(forensicData) {
     const session = await mongoose.startSession();
     try {
       session.startTransaction();
 
       const anomalyIds = [];
-
-      // Create Anomaly documents if any exist
       if (forensicData.anomalies && forensicData.anomalies.length > 0) {
         const createdAnomalies = await Anomaly.insertMany(
           forensicData.anomalies,
@@ -152,13 +161,7 @@ class ForensicService {
         anomalyIds.push(...createdAnomalies.map((a) => a._id));
       }
 
-      // Replace anomalies array with ObjectId references
-      const visitorData = {
-        ...forensicData,
-        anomalies: anomalyIds,
-      };
-
-      // Create VisitorLog with anomaly references
+      const visitorData = { ...forensicData, anomalies: anomalyIds };
       await VisitorLog.create([visitorData], { session });
 
       await session.commitTransaction();
@@ -170,6 +173,41 @@ class ForensicService {
     } finally {
       session.endSession();
     }
+  }
+
+  async #storeWithoutTransaction(forensicData) {
+    try {
+      const anomalyIds = [];
+      if (forensicData.anomalies && forensicData.anomalies.length > 0) {
+        const createdAnomalies = await Anomaly.insertMany(
+          forensicData.anomalies
+        );
+        anomalyIds.push(...createdAnomalies.map((a) => a._id));
+      }
+
+      const visitorData = { ...forensicData, anomalies: anomalyIds };
+      await VisitorLog.create(visitorData);
+
+      return true;
+    } catch (error) {
+      console.error("Failed to store forensic data:", error);
+      throw error;
+    }
+  }
+
+  /** Check once whether the connected topology supports transactions (replica set / sharded). */
+  async #canUseTransactions() {
+    if (this._transactionSupport !== undefined) return this._transactionSupport;
+
+    try {
+      const admin = mongoose.connection.db.admin();
+      const info = await admin.command({ hello: 1 });
+      // setName is present on replica set members; msg === "isdbgrid" on mongos
+      this._transactionSupport = !!(info.setName || info.msg === "isdbgrid");
+    } catch {
+      this._transactionSupport = false;
+    }
+    return this._transactionSupport;
   }
 
   /**

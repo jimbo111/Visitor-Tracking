@@ -20,7 +20,7 @@ app.set("trust proxy", 1);
 
 // Middleware
 app.use(express.json({ limit: "10kb" }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 
 // CORS Configuration
 const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(",") || [
@@ -111,5 +111,5 @@ const shutdown = async (signal) => {
   process.exit(0);
 };
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT").catch(() => process.exit(1)));
+process.on("SIGTERM", () => shutdown("SIGTERM").catch(() => process.exit(1)));
