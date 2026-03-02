@@ -84,21 +84,32 @@ const connectDB = async () => {
 };
 
 // Start server
+let server;
+
 const startServer = async () => {
   await connectDB();
 
-  app.listen(PORT, () => {
+  server = app.listen(PORT, () => {
     console.log(` Server running on port ${PORT}`);
     console.log(` Environment: ${process.env.NODE_ENV || "development"}`);
     console.log(` Tracking endpoint: http://localhost:${PORT}/api/track`);
   });
 };
 
-startServer();
+startServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});
 
-// Graceful shutdown
-process.on("SIGINT", async () => {
-  console.log("\n Shutting down gracefully...");
+// Graceful shutdown — close HTTP server first, then DB
+const shutdown = async (signal) => {
+  console.log(`\n ${signal} received. Shutting down gracefully...`);
+  if (server) {
+    server.close();
+  }
   await mongoose.connection.close();
   process.exit(0);
-});
+};
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
