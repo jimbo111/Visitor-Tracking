@@ -53,7 +53,7 @@ const visitorLogSchema = new mongoose.Schema(
     request: {
       method: String,
       path: { type: String, index: true },
-      queryParams: mongoose.Schema.Types.Mixed,
+      queryParams: String,
       referer: String,
       origin: String,
       host: String,
@@ -85,8 +85,8 @@ const visitorLogSchema = new mongoose.Schema(
       },
     ],
 
-    // Timestamps
-    timestamps: {
+    // Timing data (named "timing" to avoid collision with Mongoose timestamps option)
+    timing: {
       serverReceived: { type: Date, default: Date.now, index: true },
       serverReceivedUnix: Number,
       clientReported: Date,
@@ -103,14 +103,14 @@ const visitorLogSchema = new mongoose.Schema(
 // Indexes for forensic queries
 visitorLogSchema.index({
   "network.clientIP": 1,
-  "timestamps.serverReceived": -1,
+  "timing.serverReceived": -1,
 });
-visitorLogSchema.index({ fingerprint: 1, "timestamps.serverReceived": -1 });
+visitorLogSchema.index({ fingerprint: 1, "timing.serverReceived": -1 });
 visitorLogSchema.index({ "location.country": 1 });
 
 // TTL index - auto-delete after 90 days (GDPR compliance)
 visitorLogSchema.index(
-  { "timestamps.serverReceived": 1 },
+  { "timing.serverReceived": 1 },
   { expireAfterSeconds: 7776000 } // 90 days
 );
 

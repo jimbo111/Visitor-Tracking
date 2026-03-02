@@ -81,7 +81,7 @@ class ForensicService {
       request: {
         method: req.method,
         path: req.path,
-        queryParams: req.query,
+        queryParams: JSON.stringify(req.query),
         referer: req.headers["referer"] || req.headers["referrer"],
         origin: req.headers["origin"],
         host: req.headers["host"],
@@ -114,8 +114,8 @@ class ForensicService {
       // Anomaly detection flags (will be saved as separate documents)
       anomalies: anomalies,
 
-      // Timestamps (critical for forensics)
-      timestamps: {
+      // Timing data (critical for forensics)
+      timing: {
         serverReceived: timestamp,
         serverReceivedUnix: timestamp.getTime(),
         clientReported: req.body?.clientTimestamp,

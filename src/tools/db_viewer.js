@@ -26,7 +26,7 @@ const connectDB = async () => {
 
 // Format visitor data for display
 const formatVisitor = (visitor) => {
-  const timestamp = new Date(visitor.timestamps?.serverReceived).toLocaleString();
+  const timestamp = new Date(visitor.timing?.serverReceived).toLocaleString();
   const country = visitor.location?.countryName || "Unknown";
   const city = visitor.location?.city || "Unknown";
   const device = visitor.client?.device || "Unknown";
@@ -97,7 +97,7 @@ const showMenu = () => {
 // Query functions
 const viewRecentVisitors = async () => {
   const visitors = await VisitorLog.find()
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(10)
     .populate("anomalies");
   displayVisitors(visitors);
@@ -108,7 +108,7 @@ const viewByCountry = async () => {
   const visitors = await VisitorLog.find({
     "location.country": country.toUpperCase(),
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(20)
     .populate("anomalies");
   displayVisitors(visitors);
@@ -120,7 +120,7 @@ const viewByDevice = async () => {
   const visitors = await VisitorLog.find({
     "client.device": new RegExp(device, "i"),
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(20)
     .populate("anomalies");
   displayVisitors(visitors);
@@ -130,7 +130,7 @@ const viewWithAnomalies = async () => {
   const visitors = await VisitorLog.find({
     anomalies: { $exists: true, $not: { $size: 0 } },
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(20)
     .populate("anomalies");
 
@@ -164,7 +164,7 @@ const viewStatistics = async () => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const todayCount = await VisitorLog.countDocuments({
-    "timestamps.serverReceived": { $gte: today },
+    "timing.serverReceived": { $gte: today },
   });
 
   // Country breakdown
@@ -214,7 +214,7 @@ const searchByIP = async () => {
   const visitors = await VisitorLog.find({
     "network.clientIP": ip,
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .populate("anomalies");
 
   if (visitors.length === 0) {
@@ -230,9 +230,9 @@ const viewToday = async () => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const visitors = await VisitorLog.find({
-    "timestamps.serverReceived": { $gte: today },
+    "timing.serverReceived": { $gte: today },
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .populate("anomalies");
   console.log(`\n📅 Visitors today (${visitors.length}):\n`);
   displayVisitors(visitors);
@@ -253,9 +253,9 @@ const viewDateRange = async () => {
   }
 
   const visitors = await VisitorLog.find({
-    "timestamps.serverReceived": { $gte: start, $lte: end },
+    "timing.serverReceived": { $gte: start, $lte: end },
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .populate("anomalies");
 
   console.log(
