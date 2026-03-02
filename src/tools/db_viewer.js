@@ -114,11 +114,13 @@ const viewByCountry = async () => {
   displayVisitors(visitors);
 };
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 const viewByDevice = async () => {
   console.log("\nDevice types: Desktop, Mobile, Tablet");
   const device = await askQuestion("Enter device type: ");
   const visitors = await VisitorLog.find({
-    "client.device": new RegExp(device, "i"),
+    "client.device": new RegExp(escapeRegex(device), "i"),
   })
     .sort({ "timing.serverReceived": -1 })
     .limit(20)
@@ -190,7 +192,7 @@ const viewStatistics = async () => {
   console.log("╚════════════════════════════════════════════╝\n");
   console.log(`Total Visitors: ${total}`);
   console.log(`Today: ${todayCount}`);
-  console.log(`Suspicious Activity: ${anomalyCount} (${((anomalyCount / total) * 100).toFixed(1)}%)`);
+  console.log(`Suspicious Activity: ${anomalyCount} (${total > 0 ? ((anomalyCount / total) * 100).toFixed(1) : "0.0"}%)`);
 
   console.log("\n📍 Top Countries:");
   byCountry.forEach((c, i) => {
@@ -202,7 +204,7 @@ const viewStatistics = async () => {
   console.log("\n📱 Device Breakdown:");
   byDevice.forEach((d) => {
     console.log(
-      `   ${(d._id || "Unknown").padEnd(10)} ${d.count} (${((d.count / total) * 100).toFixed(1)}%)`
+      `   ${(d._id || "Unknown").padEnd(10)} ${d.count} (${total > 0 ? ((d.count / total) * 100).toFixed(1) : "0.0"}%)`
     );
   });
 
