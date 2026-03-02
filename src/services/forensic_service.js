@@ -116,7 +116,7 @@ class ForensicService {
 
       // Timestamps (critical for forensics)
       timestamps: {
-        serverReceived: timestamp.toISOString(),
+        serverReceived: timestamp,
         serverReceivedUnix: timestamp.getTime(),
         clientReported: req.body?.clientTimestamp,
       },
@@ -188,10 +188,10 @@ class ForensicService {
   }
 
   extractBrowser(ua) {
+    if (ua.includes("Edg")) return "Edge";
     if (ua.includes("Chrome")) return "Chrome";
     if (ua.includes("Firefox")) return "Firefox";
     if (ua.includes("Safari") && !ua.includes("Chrome")) return "Safari";
-    if (ua.includes("Edge")) return "Edge";
     return "Unknown";
   }
 
@@ -267,12 +267,12 @@ class ForensicService {
       });
     }
 
-    // Missing referer on non-direct access
-    if (!req.headers["referer"] && req.path !== "/api/track") {
+    // Missing referer (possible direct/scripted access)
+    if (!req.headers["referer"]) {
       anomalies.push({
         type: "MISSING_REFERER",
         severity: "LOW",
-        details: "Direct access to non-landing page",
+        details: "No referer header present",
       });
     }
 
@@ -283,6 +283,7 @@ class ForensicService {
    * Generate request signature for integrity verification
    */
   generateRequestSignature(req, ip, timestamp) {
+    const secret = process.env.SIGNATURE_SECRET || "default-dev-secret";
     const dataToSign = [
       ip,
       req.headers["user-agent"],
@@ -290,7 +291,10 @@ class ForensicService {
       timestamp.getTime(),
     ].join("|");
 
-    return crypto.createHash("sha256").update(dataToSign).digest("hex");
+    return crypto
+      .createHmac("sha256", secret)
+      .update(dataToSign)
+      .digest("hex");
   }
 }
 
