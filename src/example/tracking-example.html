@@ -135,6 +135,9 @@
           const fingerprint = analyser.frequencyBinCount;
           oscillator.stop();
 
+          // Close the AudioContext to release system audio resources
+          audioContext.close();
+
           return fingerprint.toString();
         } catch (e) {
           return null;
@@ -219,9 +222,6 @@
       window.addEventListener("load", () => {
         setTimeout(sendTrackingData, 500);
       });
-
-      // Log collected data to console for debugging
-      console.log(" Collected forensic data:", collectForensicData());
     </script>
   </body>
 </html>

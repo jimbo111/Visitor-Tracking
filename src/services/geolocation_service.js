@@ -1,5 +1,8 @@
 import axios from "axios";
 
+const MAX_CACHE_SIZE = 10000;
+const IP_PATTERN = /^[\d.a-fA-F:]+$/;
+
 class GeolocationService {
   constructor() {
     // Use environment variable for API key
@@ -16,7 +19,7 @@ class GeolocationService {
    * Start periodic cache cleanup
    */
   startCacheCleanup() {
-    setInterval(() => {
+    const timer = setInterval(() => {
       const now = Date.now();
       for (const [ip, entry] of this.cache.entries()) {
         if (now - entry.timestamp > this.cacheTimeout) {
@@ -24,6 +27,23 @@ class GeolocationService {
         }
       }
     }, this.cacheTimeout); // Run cleanup every hour
+
+    // Allow process to exit cleanly without waiting for this timer
+    timer.unref();
+  }
+
+  /**
+   * Evict oldest entries when cache exceeds max size
+   */
+  evictOldest() {
+    if (this.cache.size <= MAX_CACHE_SIZE) return;
+
+    const entriesToRemove = this.cache.size - MAX_CACHE_SIZE;
+    const iterator = this.cache.keys();
+    for (let i = 0; i < entriesToRemove; i++) {
+      const key = iterator.next().value;
+      this.cache.delete(key);
+    }
   }
 
   /**
@@ -35,6 +55,11 @@ class GeolocationService {
       return null;
     }
 
+    // Validate IP format to prevent SSRF
+    if (!ip || !IP_PATTERN.test(ip)) {
+      return null;
+    }
+
     // Check cache first
     const cached = this.cache.get(ip);
     if (cached && Date.now() - cached.timestamp < this.cacheTimeout) {
@@ -42,23 +67,37 @@ class GeolocationService {
     }
 
     try {
-      // Option 1: ipstack API
+      // IPStack free tier requires http:// (not https)
+      const encodedIP = encodeURIComponent(ip);
       const response = await axios.get(
-        `https://api.ipstack.com/${ip}?access_key=${this.apiKey}`,
+        `http://api.ipstack.com/${encodedIP}?access_key=${this.apiKey}`,
         { timeout: 5000 }
       );
 
       const data = response.data;
+
+      // IPStack returns success: false on errors (invalid key, quota exceeded)
+      if (data.success === false) {
+        console.error("IPStack API error:", data.error?.info);
+        // Cache null to avoid wasting API quota on repeated calls
+        this.cache.set(ip, { data: null, timestamp: Date.now() });
+        this.evictOldest();
+        return null;
+      }
 
       // Cache the result
       this.cache.set(ip, {
         data: data,
         timestamp: Date.now(),
       });
+      this.evictOldest();
 
       return data;
     } catch (error) {
       console.error("Geolocation lookup failed:", error.message);
+      // Cache null for failed lookups to avoid retrying immediately
+      this.cache.set(ip, { data: null, timestamp: Date.now() });
+      this.evictOldest();
       return null;
     }
   }

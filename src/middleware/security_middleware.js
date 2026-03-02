@@ -1,4 +1,5 @@
 import rateLimit from "express-rate-limit";
+import ipUtil from "../utils/ip_util.js";
 
 /**
  * Rate limiter for forensic endpoint
@@ -10,18 +11,15 @@ export const rateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 
-  // Custom key generator (use fingerprint if available)
+  // Use centralized IP extraction for consistency
   keyGenerator: (req) => {
-    return (
-      req.headers["x-forwarded-for"]?.split(",")[0] || req.socket.remoteAddress
-    );
+    return ipUtil.extractIPData(req).clientIP || req.socket?.remoteAddress;
   },
 
   // Skip rate limit for trusted IPs (optional)
   skip: (req) => {
     const trustedIPs = process.env.TRUSTED_IPS?.split(",") || [];
-    const clientIP =
-      req.headers["x-forwarded-for"]?.split(",")[0] || req.socket.remoteAddress;
+    const clientIP = ipUtil.extractIPData(req).clientIP;
     return trustedIPs.includes(clientIP);
   },
 });
@@ -40,8 +38,14 @@ export const validateOrigin = (req, res, next) => {
 
   const origin = req.headers["origin"];
 
-  // Allow if no origin (for testing with Postman/curl)
+  // In production, require Origin header to prevent blind server-to-server abuse
   if (!origin) {
+    if (process.env.NODE_ENV === "production") {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden",
+      });
+    }
     return next();
   }
 
@@ -74,17 +78,17 @@ export const sanitizeInput = (req, res, next) => {
   // Validate and sanitize each field
   const validatedBody = {};
 
-  // Define allowed fields and their types
+  // Define allowed fields, types, and per-field max lengths
   const allowedFields = {
-    sessionId: "string",
-    timezone: "string",
-    timezoneOffset: "number",
-    screenResolution: "string",
-    platform: "string",
-    canvasFingerprint: "string",
-    webglFingerprint: "string",
-    audioFingerprint: "string",
-    clientTimestamp: "string",
+    sessionId: { type: "string", maxLen: 128 },
+    timezone: { type: "string", maxLen: 100 },
+    timezoneOffset: { type: "number" },
+    screenResolution: { type: "string", maxLen: 20 },
+    platform: { type: "string", maxLen: 50 },
+    canvasFingerprint: { type: "string", maxLen: 10000 },
+    webglFingerprint: { type: "string", maxLen: 10000 },
+    audioFingerprint: { type: "string", maxLen: 10000 },
+    clientTimestamp: { type: "string", maxLen: 30 },
   };
 
   Object.keys(req.body).forEach((key) => {
@@ -94,15 +98,15 @@ export const sanitizeInput = (req, res, next) => {
     }
 
     const value = req.body[key];
-    const expectedType = allowedFields[key];
+    const fieldDef = allowedFields[key];
 
     // Type validation
-    if (expectedType === "string" && typeof value === "string") {
-      // Sanitize strings: remove dangerous characters and limit length
+    if (fieldDef.type === "string" && typeof value === "string") {
+      // Sanitize strings: remove dangerous characters and enforce per-field length
       validatedBody[key] = value
         .replace(/[<>\"'`]/g, "")
-        .substring(0, 5000); // Increased limit for fingerprints
-    } else if (expectedType === "number" && typeof value === "number") {
+        .substring(0, fieldDef.maxLen);
+    } else if (fieldDef.type === "number" && typeof value === "number") {
       // Validate numbers are within reasonable bounds
       if (isFinite(value)) {
         validatedBody[key] = value;
@@ -112,6 +116,15 @@ export const sanitizeInput = (req, res, next) => {
 
   // Replace body with validated data
   req.body = validatedBody;
+
+  // Sanitize query params: stringify to prevent object injection into MongoDB
+  if (req.query && typeof req.query === "object") {
+    const sanitizedQuery = {};
+    for (const [k, v] of Object.entries(req.query)) {
+      sanitizedQuery[k] = typeof v === "string" ? v.substring(0, 200) : String(v);
+    }
+    req.query = sanitizedQuery;
+  }
 
   next();
 };

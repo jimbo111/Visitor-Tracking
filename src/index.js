@@ -15,9 +15,12 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Trust first proxy (configurable for deployment behind load balancers)
+app.set("trust proxy", 1);
+
 // Middleware
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "10kb" }));
+app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 
 // CORS Configuration
 const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(",") || [
@@ -81,21 +84,32 @@ const connectDB = async () => {
 };
 
 // Start server
+let server;
+
 const startServer = async () => {
   await connectDB();
 
-  app.listen(PORT, () => {
+  server = app.listen(PORT, () => {
     console.log(` Server running on port ${PORT}`);
     console.log(` Environment: ${process.env.NODE_ENV || "development"}`);
     console.log(` Tracking endpoint: http://localhost:${PORT}/api/track`);
   });
 };
 
-startServer();
+startServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});
 
-// Graceful shutdown
-process.on("SIGINT", async () => {
-  console.log("\n Shutting down gracefully...");
+// Graceful shutdown — close HTTP server first, then DB
+const shutdown = async (signal) => {
+  console.log(`\n ${signal} received. Shutting down gracefully...`);
+  if (server) {
+    server.close();
+  }
   await mongoose.connection.close();
   process.exit(0);
-});
+};
+
+process.on("SIGINT", () => shutdown("SIGINT").catch(() => process.exit(1)));
+process.on("SIGTERM", () => shutdown("SIGTERM").catch(() => process.exit(1)));

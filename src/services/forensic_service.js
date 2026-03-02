@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import geolocationService from "./geolocation_service.js";
 import fingerprintUtil from "../utils/fingerprint_util.js";
 import ipUtil from "../utils/ip_util.js";
@@ -80,7 +81,7 @@ class ForensicService {
       request: {
         method: req.method,
         path: req.path,
-        queryParams: req.query,
+        queryParams: JSON.stringify(req.query),
         referer: req.headers["referer"] || req.headers["referrer"],
         origin: req.headers["origin"],
         host: req.headers["host"],
@@ -113,9 +114,9 @@ class ForensicService {
       // Anomaly detection flags (will be saved as separate documents)
       anomalies: anomalies,
 
-      // Timestamps (critical for forensics)
-      timestamps: {
-        serverReceived: timestamp.toISOString(),
+      // Timing data (critical for forensics)
+      timing: {
+        serverReceived: timestamp,
         serverReceivedUnix: timestamp.getTime(),
         clientReported: req.body?.clientTimestamp,
       },
@@ -136,10 +137,47 @@ class ForensicService {
    * Creates Anomaly documents first, then VisitorLog with references
    */
   async storeForensicData(forensicData) {
+    // Attempt transactional write for atomicity; fall back to non-transactional
+    // writes when running against standalone MongoDB (no replica set).
+    const useTransaction = await this.#canUseTransactions();
+
+    if (useTransaction) {
+      return this.#storeWithTransaction(forensicData);
+    }
+    return this.#storeWithoutTransaction(forensicData);
+  }
+
+  async #storeWithTransaction(forensicData) {
+    const session = await mongoose.startSession();
+    try {
+      session.startTransaction();
+
+      const anomalyIds = [];
+      if (forensicData.anomalies && forensicData.anomalies.length > 0) {
+        const createdAnomalies = await Anomaly.insertMany(
+          forensicData.anomalies,
+          { session }
+        );
+        anomalyIds.push(...createdAnomalies.map((a) => a._id));
+      }
+
+      const visitorData = { ...forensicData, anomalies: anomalyIds };
+      await VisitorLog.create([visitorData], { session });
+
+      await session.commitTransaction();
+      return true;
+    } catch (error) {
+      await session.abortTransaction();
+      console.error("Failed to store forensic data:", error);
+      throw error;
+    } finally {
+      session.endSession();
+    }
+  }
+
+  async #storeWithoutTransaction(forensicData) {
     try {
       const anomalyIds = [];
-
-      // Create Anomaly documents if any exist
       if (forensicData.anomalies && forensicData.anomalies.length > 0) {
         const createdAnomalies = await Anomaly.insertMany(
           forensicData.anomalies
@@ -147,13 +185,7 @@ class ForensicService {
         anomalyIds.push(...createdAnomalies.map((a) => a._id));
       }
 
-      // Replace anomalies array with ObjectId references
-      const visitorData = {
-        ...forensicData,
-        anomalies: anomalyIds,
-      };
-
-      // Create VisitorLog with anomaly references
+      const visitorData = { ...forensicData, anomalies: anomalyIds };
       await VisitorLog.create(visitorData);
 
       return true;
@@ -161,6 +193,21 @@ class ForensicService {
       console.error("Failed to store forensic data:", error);
       throw error;
     }
+  }
+
+  /** Check once whether the connected topology supports transactions (replica set / sharded). */
+  async #canUseTransactions() {
+    if (this._transactionSupport !== undefined) return this._transactionSupport;
+
+    try {
+      const admin = mongoose.connection.db.admin();
+      const info = await admin.command({ hello: 1 });
+      // setName is present on replica set members; msg === "isdbgrid" on mongos
+      this._transactionSupport = !!(info.setName || info.msg === "isdbgrid");
+    } catch {
+      this._transactionSupport = false;
+    }
+    return this._transactionSupport;
   }
 
   /**
@@ -179,10 +226,10 @@ class ForensicService {
   }
 
   extractBrowser(ua) {
+    if (ua.includes("Edg")) return "Edge";
     if (ua.includes("Chrome")) return "Chrome";
     if (ua.includes("Firefox")) return "Firefox";
     if (ua.includes("Safari") && !ua.includes("Chrome")) return "Safari";
-    if (ua.includes("Edge")) return "Edge";
     return "Unknown";
   }
 
@@ -258,12 +305,12 @@ class ForensicService {
       });
     }
 
-    // Missing referer on non-direct access
-    if (!req.headers["referer"] && req.path !== "/api/track") {
+    // Missing referer (possible direct/scripted access)
+    if (!req.headers["referer"]) {
       anomalies.push({
         type: "MISSING_REFERER",
         severity: "LOW",
-        details: "Direct access to non-landing page",
+        details: "No referer header present",
       });
     }
 
@@ -274,6 +321,7 @@ class ForensicService {
    * Generate request signature for integrity verification
    */
   generateRequestSignature(req, ip, timestamp) {
+    const secret = process.env.SIGNATURE_SECRET || "default-dev-secret";
     const dataToSign = [
       ip,
       req.headers["user-agent"],
@@ -281,7 +329,10 @@ class ForensicService {
       timestamp.getTime(),
     ].join("|");
 
-    return crypto.createHash("sha256").update(dataToSign).digest("hex");
+    return crypto
+      .createHmac("sha256", secret)
+      .update(dataToSign)
+      .digest("hex");
   }
 }
 

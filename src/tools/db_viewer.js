@@ -26,7 +26,7 @@ const connectDB = async () => {
 
 // Format visitor data for display
 const formatVisitor = (visitor) => {
-  const timestamp = new Date(visitor.timestamps?.serverReceived).toLocaleString();
+  const timestamp = new Date(visitor.timing?.serverReceived).toLocaleString();
   const country = visitor.location?.countryName || "Unknown";
   const city = visitor.location?.city || "Unknown";
   const device = visitor.client?.device || "Unknown";
@@ -97,7 +97,7 @@ const showMenu = () => {
 // Query functions
 const viewRecentVisitors = async () => {
   const visitors = await VisitorLog.find()
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(10)
     .populate("anomalies");
   displayVisitors(visitors);
@@ -108,19 +108,21 @@ const viewByCountry = async () => {
   const visitors = await VisitorLog.find({
     "location.country": country.toUpperCase(),
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(20)
     .populate("anomalies");
   displayVisitors(visitors);
 };
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 const viewByDevice = async () => {
   console.log("\nDevice types: Desktop, Mobile, Tablet");
   const device = await askQuestion("Enter device type: ");
   const visitors = await VisitorLog.find({
-    "client.device": new RegExp(device, "i"),
+    "client.device": new RegExp(escapeRegex(device), "i"),
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(20)
     .populate("anomalies");
   displayVisitors(visitors);
@@ -130,7 +132,7 @@ const viewWithAnomalies = async () => {
   const visitors = await VisitorLog.find({
     anomalies: { $exists: true, $not: { $size: 0 } },
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .limit(20)
     .populate("anomalies");
 
@@ -164,7 +166,7 @@ const viewStatistics = async () => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const todayCount = await VisitorLog.countDocuments({
-    "timestamps.serverReceived": { $gte: today },
+    "timing.serverReceived": { $gte: today },
   });
 
   // Country breakdown
@@ -190,7 +192,7 @@ const viewStatistics = async () => {
   console.log("╚════════════════════════════════════════════╝\n");
   console.log(`Total Visitors: ${total}`);
   console.log(`Today: ${todayCount}`);
-  console.log(`Suspicious Activity: ${anomalyCount} (${((anomalyCount / total) * 100).toFixed(1)}%)`);
+  console.log(`Suspicious Activity: ${anomalyCount} (${total > 0 ? ((anomalyCount / total) * 100).toFixed(1) : "0.0"}%)`);
 
   console.log("\n📍 Top Countries:");
   byCountry.forEach((c, i) => {
@@ -202,7 +204,7 @@ const viewStatistics = async () => {
   console.log("\n📱 Device Breakdown:");
   byDevice.forEach((d) => {
     console.log(
-      `   ${(d._id || "Unknown").padEnd(10)} ${d.count} (${((d.count / total) * 100).toFixed(1)}%)`
+      `   ${(d._id || "Unknown").padEnd(10)} ${d.count} (${total > 0 ? ((d.count / total) * 100).toFixed(1) : "0.0"}%)`
     );
   });
 
@@ -214,7 +216,7 @@ const searchByIP = async () => {
   const visitors = await VisitorLog.find({
     "network.clientIP": ip,
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .populate("anomalies");
 
   if (visitors.length === 0) {
@@ -230,9 +232,9 @@ const viewToday = async () => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const visitors = await VisitorLog.find({
-    "timestamps.serverReceived": { $gte: today },
+    "timing.serverReceived": { $gte: today },
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .populate("anomalies");
   console.log(`\n📅 Visitors today (${visitors.length}):\n`);
   displayVisitors(visitors);
@@ -253,9 +255,9 @@ const viewDateRange = async () => {
   }
 
   const visitors = await VisitorLog.find({
-    "timestamps.serverReceived": { $gte: start, $lte: end },
+    "timing.serverReceived": { $gte: start, $lte: end },
   })
-    .sort({ "timestamps.serverReceived": -1 })
+    .sort({ "timing.serverReceived": -1 })
     .populate("anomalies");
 
   console.log(

@@ -11,9 +11,9 @@ const connectDB = async () => {
     const mongoURI =
       process.env.MONGODB_URI || "mongodb://localhost:27017/visitor-forensics";
     await mongoose.connect(mongoURI);
-    console.log("✓ Connected to MongoDB");
+    console.log("Connected to MongoDB");
   } catch (error) {
-    console.error("✗ MongoDB connection error:", error.message);
+    console.error("MongoDB connection error:", error.message);
     process.exit(1);
   }
 };
@@ -28,150 +28,164 @@ const countries = [
   { code: "CA", name: "Canada", cities: ["Toronto", "Vancouver", "Montreal", "Calgary"], timezone: "America/Toronto" },
 ];
 
-const browsers = [
-  { name: "Chrome", version: "120.0.0.0" },
-  { name: "Firefox", version: "121.0" },
-  { name: "Safari", version: "17.2" },
-  { name: "Edge", version: "120.0.0.0" },
-];
-
+const browsers = ["Chrome", "Firefox", "Safari", "Edge"];
 const devices = ["Desktop", "Mobile", "Tablet"];
-const oses = [
-  { name: "Windows", version: "10" },
-  { name: "macOS", version: "14.2" },
-  { name: "Linux", version: "Ubuntu 22.04" },
-  { name: "iOS", version: "17.2" },
-  { name: "Android", version: "14" },
-];
+const oses = ["Windows", "macOS", "Linux", "iOS", "Android"];
+const connectionTypes = ["direct", "proxy", "cloudflare", "nginx_proxy"];
+const screenResolutions = ["1920x1080", "1366x768", "2560x1440", "1440x900", "375x812", "414x896"];
 
-const connectionTypes = ["direct", "proxy", "cloudflare"];
-
-const anomalyTypes = [
+const anomalyPool = [
   { type: "TIMEZONE_MISMATCH", severity: "MEDIUM", details: "Client timezone differs from IP geolocation timezone" },
   { type: "DATACENTER_IP", severity: "HIGH", details: "IP belongs to a datacenter or hosting provider" },
-  { type: "MISSING_SEC_HEADERS", severity: "LOW", details: "Security headers missing from request" },
-  { type: "SUSPICIOUS_USER_AGENT", severity: "MEDIUM", details: "User agent indicates automation or scraping tool" },
+  { type: "MISSING_SEC_HEADERS", severity: "MEDIUM", details: "Missing browser security headers" },
+  { type: "SUSPICIOUS_USER_AGENT", severity: "HIGH", details: "Unusual or missing User-Agent" },
+  { type: "MULTIPLE_PROXIES", severity: "HIGH", details: "3 proxy hops detected" },
+  { type: "MISSING_REFERER", severity: "LOW", details: "No referer header present" },
 ];
 
-const generateRandomIP = () => {
-  return `${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}`;
-};
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-const generateFingerprint = () => {
-  return crypto.randomBytes(32).toString("hex");
-};
+const generateRandomIP = () =>
+  `${Math.floor(Math.random() * 223) + 1}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`;
 
-const generateVisitor = async (includeAnomaly = false) => {
-  const country = countries[Math.floor(Math.random() * countries.length)];
-  const browser = browsers[Math.floor(Math.random() * browsers.length)];
-  const device = devices[Math.floor(Math.random() * devices.length)];
-  const os = oses[Math.floor(Math.random() * oses.length)];
-  const city = country.cities[Math.floor(Math.random() * country.cities.length)];
+const generateFingerprint = () => crypto.randomBytes(32).toString("hex");
+
+const generateVisitor = (timestamp, country, includeAnomaly) => {
+  const city = pick(country.cities);
   const ip = generateRandomIP();
-  const connectionType = connectionTypes[Math.floor(Math.random() * connectionTypes.length)];
-
-  // Random date in the last 30 days
-  const daysAgo = Math.floor(Math.random() * 30);
-  const timestamp = new Date();
-  timestamp.setDate(timestamp.getDate() - daysAgo);
-  timestamp.setHours(Math.floor(Math.random() * 24));
-  timestamp.setMinutes(Math.floor(Math.random() * 60));
+  const connType = pick(connectionTypes);
+  const browser = pick(browsers);
+  const os = pick(oses);
+  const device = pick(devices);
+  const resolution = pick(screenResolutions);
 
   const visitorData = {
+    fingerprint: generateFingerprint(),
+    sessionId: Date.now().toString(36) + Math.random().toString(36).substring(2, 11),
+
     network: {
       clientIP: ip,
-      connectionType: connectionType,
-      proxyChain: connectionType === "proxy" ? [ip, generateRandomIP()] : [],
-      headers: {
-        userAgent: `Mozilla/5.0 (${os.name}) ${browser.name}/${browser.version}`,
-        acceptLanguage: "en-US,en;q=0.9",
-        referer: Math.random() > 0.3 ? "https://google.com" : null,
-      },
+      proxyChain: connType === "proxy" ? [generateRandomIP()] : [],
+      forwardedFor: connType === "proxy" ? `${ip}, ${generateRandomIP()}` : null,
+      realIP: connType === "nginx_proxy" ? ip : null,
+      connectionType: connType,
     },
+
     location: {
       country: country.code,
       countryName: country.name,
-      city: city,
       region: "Unknown",
+      city: city,
+      latitude: (Math.random() * 180 - 90).toFixed(4),
+      longitude: (Math.random() * 360 - 180).toFixed(4),
       timezone: country.timezone,
       isp: "Sample ISP",
       asn: `AS${Math.floor(Math.random() * 90000) + 10000}`,
+      connectionType: null,
     },
+
     client: {
-      browser: browser.name,
-      browserVersion: browser.version,
-      os: os.name,
-      osVersion: os.version,
+      userAgent: `Mozilla/5.0 (${os}) AppleWebKit/537.36 ${browser}/120.0`,
+      browser: browser,
+      os: os,
       device: device,
+      language: "en-US,en;q=0.9",
       timezone: country.timezone,
-      language: "en-US",
-      screenResolution: "1920x1080",
-      colorDepth: 24,
-      platform: os.name,
+      timezoneOffset: Math.floor(Math.random() * 24) * 60 - 720,
+      screenResolution: resolution,
+      platform: os,
     },
-    fingerprints: {
-      composite: generateFingerprint(),
-      canvas: generateFingerprint(),
-      webgl: generateFingerprint(),
-      audio: generateFingerprint(),
+
+    request: {
+      method: "POST",
+      path: "/api/track",
+      queryParams: "{}",
+      referer: Math.random() > 0.3 ? "https://example.com" : null,
+      origin: "https://example.com",
+      host: "localhost:3000",
+      protocol: "http",
+      secFetchSite: Math.random() > 0.2 ? "cross-site" : null,
+      secFetchMode: Math.random() > 0.2 ? "cors" : null,
+      secFetchDest: Math.random() > 0.2 ? "empty" : null,
     },
-    timestamps: {
-      clientSent: timestamp,
-      serverReceived: timestamp,
+
+    connection: {
+      encrypted: false,
+      tlsVersion: null,
+      cipher: null,
     },
-    behavioral: {
-      mouseMovements: Math.floor(Math.random() * 100),
-      keystrokes: Math.floor(Math.random() * 50),
-      scrollDepth: Math.floor(Math.random() * 100),
-      timeOnPage: Math.floor(Math.random() * 300),
+
+    behavior: {
+      canvasFingerprint: generateFingerprint(),
+      webglFingerprint: `Vendor~Renderer-${Math.floor(Math.random() * 100)}`,
+      audioFingerprint: String(Math.floor(Math.random() * 2048)),
     },
-    integrity: {
-      requestSignature: crypto.randomBytes(32).toString("hex"),
-      dataComplete: true,
-    },
+
     anomalies: [],
+
+    timing: {
+      serverReceived: timestamp,
+      serverReceivedUnix: timestamp.getTime(),
+      clientReported: new Date(timestamp.getTime() - Math.floor(Math.random() * 1000)),
+    },
+
+    requestSignature: generateFingerprint(),
   };
 
-  // Add anomaly if requested
+  // Build anomaly documents to insert alongside
+  const anomalyDocs = [];
   if (includeAnomaly) {
-    const anomalyData = anomalyTypes[Math.floor(Math.random() * anomalyTypes.length)];
-    const anomaly = new Anomaly({
-      type: anomalyData.type,
-      severity: anomalyData.severity,
-      details: anomalyData.details,
-      relatedIP: ip,
-      detectedAt: timestamp,
-    });
-    await anomaly.save();
-    visitorData.anomalies.push(anomaly._id);
+    const count = Math.floor(Math.random() * 2) + 1;
+    const shuffled = [...anomalyPool].sort(() => 0.5 - Math.random());
+    for (let i = 0; i < count; i++) {
+      anomalyDocs.push({
+        type: shuffled[i].type,
+        severity: shuffled[i].severity,
+        details: shuffled[i].details,
+        detectedAt: timestamp,
+      });
+    }
   }
 
-  return visitorData;
+  return { visitorData, anomalyDocs };
 };
 
 const generateTestData = async (count = 20, anomalyPercentage = 0.3) => {
   console.log(`\nGenerating ${count} test visitors...`);
-  console.log(`${Math.floor(count * anomalyPercentage)} will have anomalies\n`);
+  console.log(`~${Math.floor(count * anomalyPercentage)} will have anomalies\n`);
 
-  const visitors = [];
+  let anomalyTotal = 0;
 
   for (let i = 0; i < count; i++) {
-    const includeAnomaly = Math.random() < anomalyPercentage;
-    const visitorData = await generateVisitor(includeAnomaly);
-    const visitor = new VisitorLog(visitorData);
-    await visitor.save();
-    visitors.push(visitor);
+    const daysAgo = Math.floor(Math.random() * 30);
+    const timestamp = new Date();
+    timestamp.setDate(timestamp.getDate() - daysAgo);
+    timestamp.setHours(Math.floor(Math.random() * 24));
+    timestamp.setMinutes(Math.floor(Math.random() * 60));
 
-    const status = includeAnomaly ? "⚠" : "✓";
+    const country = pick(countries);
+    const includeAnomaly = Math.random() < anomalyPercentage;
+    const { visitorData, anomalyDocs } = generateVisitor(timestamp, country, includeAnomaly);
+
+    // Insert anomalies first, then visitor with references
+    if (anomalyDocs.length > 0) {
+      const created = await Anomaly.insertMany(anomalyDocs);
+      visitorData.anomalies = created.map((a) => a._id);
+      anomalyTotal += created.length;
+    }
+
+    await VisitorLog.create(visitorData);
+
+    const status = includeAnomaly ? "!" : "+";
     console.log(
       `${status} Visitor ${i + 1}/${count}: ${visitorData.location.city}, ${visitorData.location.countryName} | ${visitorData.client.device} | ${visitorData.network.clientIP}`
     );
   }
 
-  console.log("\n✓ Test data generation complete!");
+  console.log("\nTest data generation complete!");
   console.log(`\nGenerated:`);
-  console.log(`  • ${visitors.length} visitors`);
-  console.log(`  • ${await Anomaly.countDocuments()} anomalies`);
+  console.log(`  ${count} visitors`);
+  console.log(`  ${anomalyTotal} anomalies`);
   console.log(`\nRun 'npm run db:view' to see the data\n`);
 };
 
@@ -179,7 +193,6 @@ const generateTestData = async (count = 20, anomalyPercentage = 0.3) => {
 const start = async () => {
   await connectDB();
 
-  // Get count from command line or default to 20
   const count = parseInt(process.argv[2]) || 20;
   const anomalyPercentage = parseFloat(process.argv[3]) || 0.3;
 
@@ -190,6 +203,6 @@ const start = async () => {
 };
 
 start().catch((error) => {
-  console.error("✗ Error:", error.message);
+  console.error("Error:", error.message);
   process.exit(1);
 });
