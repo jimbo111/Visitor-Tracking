@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import geolocationService from "./geolocation_service.js";
 import fingerprintUtil from "../utils/fingerprint_util.js";
 import ipUtil from "../utils/ip_util.js";
@@ -136,13 +137,17 @@ class ForensicService {
    * Creates Anomaly documents first, then VisitorLog with references
    */
   async storeForensicData(forensicData) {
+    const session = await mongoose.startSession();
     try {
+      session.startTransaction();
+
       const anomalyIds = [];
 
       // Create Anomaly documents if any exist
       if (forensicData.anomalies && forensicData.anomalies.length > 0) {
         const createdAnomalies = await Anomaly.insertMany(
-          forensicData.anomalies
+          forensicData.anomalies,
+          { session }
         );
         anomalyIds.push(...createdAnomalies.map((a) => a._id));
       }
@@ -154,12 +159,16 @@ class ForensicService {
       };
 
       // Create VisitorLog with anomaly references
-      await VisitorLog.create(visitorData);
+      await VisitorLog.create([visitorData], { session });
 
+      await session.commitTransaction();
       return true;
     } catch (error) {
+      await session.abortTransaction();
       console.error("Failed to store forensic data:", error);
       throw error;
+    } finally {
+      session.endSession();
     }
   }
 
