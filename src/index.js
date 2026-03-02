@@ -19,7 +19,7 @@ const PORT = process.env.PORT || 3000;
 app.set("trust proxy", 1);
 
 // Middleware
-app.use(express.json());
+app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: true }));
 
 // CORS Configuration
