@@ -1,113 +1,89 @@
 # Visitor Forensics Tracker
 
-A fun side project that tracks website visitors with forensic-level detail. Think of it as a super-charged analytics system that collects way more data than Google Analytics ever could. Built this to understand visitor behavior patterns and detect suspicious activity on my personal website.
+Forensic-level visitor analytics system that collects detailed behavioral, network, and device data about website visitors. Features browser fingerprinting, anomaly detection, geolocation enrichment, and GDPR-compliant auto-cleanup.
 
-## What Does This Do?
+## Quickstart
 
-This system collects detailed "forensic" data about each visitor to your website, including:
+```bash
+git clone https://github.com/jimbo111/Visitor-Tracking.git
+cd visitor-forensics-tracker
+npm install
+cp .env.example .env   # fill in MONGODB_URI, IPSTACK_API_KEY, ALLOWED_ORIGINS
+npm run dev             # http://localhost:3000
+```
 
-- **Network forensics**: IP addresses, proxy chains, connection types
-- **Geolocation data**: Country, city, ISP, timezone (via IP lookup)
-- **Browser fingerprinting**: Canvas, WebGL, and audio fingerprints
-- **Device info**: User-agent, screen resolution, platform, timezone
-- **Behavioral anomalies**: VPN detection, datacenter IPs, suspicious patterns
-- **Request metadata**: Headers, referers, TLS info
-
-All data gets stored in MongoDB with automatic cleanup after 90 days (GDPR-friendly!).
-
-## Features
-
-- **Deep fingerprinting** - Creates unique visitor IDs that survive IP changes
-- **Anomaly detection** - Flags suspicious visitors (VPNs, bots, datacenter IPs)
-- **Rate limiting** - Prevents abuse of tracking endpoint
-- **Origin validation** - Only accepts requests from your domains
-- **Auto-cleanup** - TTL indexes delete old data automatically
-- **Backup logging** - Can log to files if database fails
+**Requirements:** Node.js 18+ | MongoDB (local or Atlas) | IPStack API key ([free tier](https://ipstack.com))
 
 ## Tech Stack
 
-- **Backend**: Node.js + Express
-- **Database**: MongoDB (with Mongoose)
-- **Geolocation**: IPStack API (free tier works fine)
-- **Rate Limiting**: express-rate-limit
-- **Fingerprinting**: Custom crypto-based hashing
+| Layer | Technology |
+|-------|-----------|
+| Runtime | Node.js (ES Modules) |
+| Framework | Express 4.18 |
+| Database | MongoDB 8.0 (Mongoose ODM) |
+| Geolocation | IPStack API (in-memory cache, 1hr TTL) |
+| Security | express-rate-limit, CORS, HMAC-SHA256 signatures |
+| HTTP Client | axios 1.6 |
 
-## Installation
-
-### Prerequisites
-
-- Node.js 18+ 
-- MongoDB (local or Atlas)
-- IPStack API key (get free one at [ipstack.com](https://ipstack.com))
-
-### Setup
-
-1. **Clone the repository**
-
-```bash
-git clone https://github.com/yourusername/visitor-forensics-tracker.git
-cd visitor-forensics-tracker
-```
-
-2. **Install dependencies**
-
-```bash
-npm install
-```
-
-3. **Configure environment variables**
-
-Copy `.env.example` to `.env` and fill in your values:
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env`:
-
-```env
-PORT=3000
-MONGODB_URI=mongodb://localhost:27017/visitor-forensics
-IPSTACK_API_KEY=your_actual_api_key_here
-ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
-```
-
-4. **Start MongoDB** (if running locally)
-
-```bash
-# macOS (with Homebrew)
-brew services start mongodb-community
-
-# Linux (systemd)
-sudo systemctl start mongod
-
-# Or use MongoDB Atlas (cloud)
-```
-
-5. **Run the server**
-
-```bash
-# Development mode (with auto-restart)
-npm run dev
-
-# Production mode
-npm start
-```
-
-The server will start on `http://localhost:3000`
-
-## Usage
-
-### Backend API
-
-The server exposes one main endpoint:
+## Architecture
 
 ```
-POST /api/track
+Browser Client
+    ↓ fingerprint.js (canvas, WebGL, audio)
+POST /api/track {sessionId, fingerprints, timezone, screen, platform}
+    ↓
+[Middleware Chain]
+├─ rateLimiter (50 req/15min per IP)
+├─ validateOrigin (whitelist check)
+└─ sanitizeInput (field whitelist, length limits, dangerous char removal)
+    ↓
+ForensicService.collectForensicData()
+├─ IP extraction (Cloudflare → nginx → X-Forwarded-For → direct)
+├─ IPStack geolocation lookup (cached)
+├─ SHA-256 composite fingerprint generation
+├─ User-Agent parsing (browser, OS, device)
+├─ Anomaly detection (6 rule-based checks)
+└─ HMAC-SHA256 request signature
+    ↓
+MongoDB (transactional if replica set, fallback otherwise)
+├─ Anomaly documents (if detected)
+└─ VisitorLog with ObjectId refs to anomalies
+    ↓
+TTL indexes auto-delete after 90 days
 ```
+
+Response is returned immediately (fire-and-forget storage pattern).
+
+## Anomaly Detection
+
+Six rule-based anomaly types, evaluated in-memory with no DB queries:
+
+| Type | Severity | Trigger |
+|------|----------|---------|
+| `TIMEZONE_MISMATCH` | MEDIUM | Client timezone differs from IP geolocation timezone (VPN/proxy indicator) |
+| `DATACENTER_IP` | HIGH | IP belongs to hosting provider or datacenter, not residential ISP |
+| `MISSING_SEC_HEADERS` | MEDIUM | Missing `sec-fetch-site` header (automated request, not a real browser) |
+| `SUSPICIOUS_USER_AGENT` | HIGH | UA missing, < 20 chars, or doesn't contain "Mozilla" |
+| `MULTIPLE_PROXIES` | HIGH | More than 2 proxy hops detected in forwarding chain |
+| `MISSING_REFERER` | LOW | No referrer header (direct access or scripted request) |
+
+## Browser Fingerprinting
+
+Three-layer client-side fingerprinting (see `src/example/tracking-example.html`):
+
+- **Canvas** — renders text + shapes on 2D canvas, converts to Data URI; varies by GPU/driver/OS
+- **WebGL** — queries `WEBGL_debug_renderer_info` for GPU vendor + renderer string
+- **Audio** — creates AudioContext with oscillator + analyser, returns `frequencyBinCount`
+
+Server-side composite fingerprint: SHA-256 hash of IP + UA + language + encoding + screen + timezone + platform + canvas + WebGL.
+
+A browser-only fingerprint (excluding IP) is also generated to track devices across network changes.
+
+## API
+
+### `POST /api/track`
 
 **Request body:**
-
 ```json
 {
   "sessionId": "unique-session-id",
@@ -122,8 +98,7 @@ POST /api/track
 }
 ```
 
-**Response:**
-
+**Response (always 200):**
 ```json
 {
   "success": true,
@@ -131,20 +106,120 @@ POST /api/track
 }
 ```
 
-### Frontend Integration
+### `GET /`
 
-Check out `examples/tracking-example.html` for a complete working example.
+Health check returning `{ status: "online", version: "1.0.0" }`.
 
-Basic integration:
+## MongoDB Schemas
+
+### VisitorLog
+
+```
+fingerprint         SHA-256 composite hash (indexed)
+sessionId           Browser session ID (indexed)
+network.clientIP    Real client IP, proxy-aware (indexed)
+network.proxyChain  Array of proxy IPs
+network.connectionType  "direct" | "proxy" | "cloudflare" | "nginx_proxy"
+location.*          Country, city, region, lat/lng, timezone, ISP, ASN
+client.*            UA, browser, OS, device, language, timezone, screen, platform
+request.*           Method, path, referer, origin, sec-fetch-* headers
+connection.*        TLS version, cipher, encrypted flag
+behavior.*          Canvas, WebGL, audio fingerprints
+anomalies           [ObjectId] refs to Anomaly docs
+timing.serverReceived  Server timestamp (indexed, TTL: 90 days)
+requestSignature    HMAC-SHA256 integrity hash
+```
+
+**Indexes:** compound (clientIP + serverReceived), compound (fingerprint + serverReceived), country, TTL (90-day auto-delete).
+
+### Anomaly
+
+```
+type        Enum: TIMEZONE_MISMATCH | DATACENTER_IP | MISSING_SEC_HEADERS | SUSPICIOUS_USER_AGENT | MULTIPLE_PROXIES | MISSING_REFERER
+severity    Enum: LOW | MEDIUM | HIGH | CRITICAL
+details     Human-readable explanation
+detectedAt  Timestamp (TTL: 90 days)
+```
+
+## Security
+
+- **Rate limiting** — 50 requests per 15 minutes per IP (express-rate-limit)
+- **Origin validation** — whitelist via `ALLOWED_ORIGINS`; Origin header required in production
+- **Input sanitization** — field whitelist, per-field length limits (128–10,000 chars), dangerous character removal (`< > " ' \``)
+- **Request signatures** — HMAC-SHA256 from IP + UA + path + timestamp for integrity verification
+- **GDPR compliance** — TTL indexes auto-delete all data after 90 days
+- **Proxy detection** — priority chain: `CF-Connecting-IP` → `X-Real-IP` → `X-Forwarded-For`; IPv6 normalization
+
+## Geolocation
+
+IPStack API integration with bounded in-memory cache:
+
+- 10,000 max entries, 1-hour TTL, hourly cleanup cycle
+- Private/localhost IPs return `null` without API call
+- Failed lookups cached as `null` to avoid wasting quota
+- 5-second request timeout
+
+## CLI Tools
+
+```bash
+npm run db:view           # Interactive database viewer (recent visitors, stats, search by IP, anomalies)
+npm run test:connection   # Test MongoDB connectivity
+node src/tools/generate_test_data.js  # Generate sample visitor data
+```
+
+**Database viewer menu:** view recent visitors, filter by country/device/anomalies, view statistics, search by IP, query by date range.
+
+## Repository Structure
+
+```
+visitor-forensics-tracker/
+├── src/
+│   ├── index.js                    # Express app, routes, DB connection, graceful shutdown
+│   ├── controller/
+│   │   └── visitor_controller.js   # Request handler (fire-and-forget pattern)
+│   ├── services/
+│   │   ├── forensic_service.js     # Core: data collection, anomaly detection, storage
+│   │   └── geolocation_service.js  # IPStack wrapper with bounded cache
+│   ├── models/
+│   │   ├── visitor_model.js        # VisitorLog schema + indexes + TTL
+│   │   └── anomaly_model.js        # Anomaly schema + TTL
+│   ├── utils/
+│   │   ├── fingerprint_util.js     # SHA-256 composite + browser-only fingerprints
+│   │   └── ip_util.js              # Proxy-aware IP extraction, normalization, anonymization
+│   ├── middleware/
+│   │   └── security_middleware.js  # Rate limiting, origin validation, input sanitization
+│   ├── example/
+│   │   └── tracking-example.html   # Frontend integration demo
+│   └── tools/
+│       ├── db_viewer.js            # Interactive CLI database browser
+│       ├── test_connection.js      # MongoDB connectivity test
+│       └── generate_test_data.js   # Sample data generator
+├── .env.example
+├── package.json
+└── LICENSE                         # MIT
+```
+
+## Environment Variables
+
+```env
+PORT=3000
+NODE_ENV=development
+MONGODB_URI=mongodb://localhost:27017/visitor-forensics
+IPSTACK_API_KEY=your_api_key_here
+ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
+SIGNATURE_SECRET=your_hmac_secret_here
+TRUSTED_IPS=                          # optional, bypass rate limiting
+```
+
+## Frontend Integration
 
 ```html
 <script>
-  // Collect browser fingerprints
   const forensicData = {
-    sessionId: generateSessionId(),
+    sessionId: crypto.randomUUID(),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     timezoneOffset: new Date().getTimezoneOffset(),
-    screenResolution: `${window.screen.width}x${window.screen.height}`,
+    screenResolution: `${screen.width}x${screen.height}`,
     platform: navigator.platform,
     canvasFingerprint: getCanvasFingerprint(),
     webglFingerprint: getWebGLFingerprint(),
@@ -152,7 +227,6 @@ Basic integration:
     clientTimestamp: new Date().toISOString(),
   };
 
-  // Send to tracking endpoint
   fetch("https://your-api.com/api/track", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -161,159 +235,15 @@ Basic integration:
 </script>
 ```
 
-See the example file for complete implementations of the fingerprinting functions.
+See `src/example/tracking-example.html` for complete fingerprinting function implementations.
 
-## Data Structure
+## Limitations
 
-### VisitorLog Collection
+- **Not foolproof** — determined attackers can randomize canvas, spoof UA, chain VPNs
+- **API costs** — IPStack free tier is 100 requests/month
+- **Client overhead** — fingerprinting adds ~500ms page load time
+- **Rule-based detection** — no ML; simple heuristic anomaly checks
 
-Each visitor creates a document with:
+## License
 
-```javascript
-{
-  fingerprint: "sha256-hash",
-  sessionId: "session-id",
-  network: {
-    clientIP: "203.0.113.1",
-    proxyChain: ["proxy1", "proxy2"],
-    connectionType: "cloudflare"
-  },
-  location: {
-    country: "US",
-    city: "New York",
-    timezone: "America/New_York",
-    isp: "Comcast",
-    // ... more geo data
-  },
-  client: {
-    userAgent: "Mozilla/5.0...",
-    browser: "Chrome",
-    os: "macOS",
-    timezone: "America/New_York",
-    screenResolution: "1920x1080"
-  },
-  anomalies: [ObjectId, ObjectId], // References to Anomaly docs
-  timestamps: {
-    serverReceived: ISODate,
-    clientReported: ISODate
-  }
-  // ... and more
-}
-```
-
-### Anomaly Collection
-
-Suspicious patterns get logged separately:
-
-```javascript
-{
-  type: "TIMEZONE_MISMATCH",
-  severity: "MEDIUM",
-  details: "Client: America/New_York, IP: Europe/London",
-  detectedAt: ISODate
-}
-```
-
-**Anomaly types detected:**
-- `TIMEZONE_MISMATCH` - VPN/proxy usage (timezone doesn't match IP)
-- `DATACENTER_IP` - Request from hosting provider instead of ISP
-- `MISSING_SEC_HEADERS` - Possible bot (missing browser security headers)
-- `SUSPICIOUS_USER_AGENT` - Weird or missing user-agent string
-- `MULTIPLE_PROXIES` - Too many proxy hops
-- `MISSING_REFERER` - Direct access to non-landing pages
-
-## Security Features
-
-### Rate Limiting
-
-- 50 requests per 15 minutes per IP
-- Customizable via `security_middleware.js`
-
-### Origin Validation
-
-- Only accepts requests from whitelisted domains
-- Configurable in `.env` (`ALLOWED_ORIGINS`)
-
-### Input Sanitization
-
-- Removes potentially dangerous characters
-- Limits string lengths to prevent abuse
-
-### Data Retention
-
-- Auto-deletes records after 90 days (GDPR compliance)
-- Configurable in `visitor_model.js` TTL index
-
-## Testing
-
-Try the example page:
-
-```bash
-# Start the server
-npm start
-
-# Open the example in your browser
-open examples/tracking-example.html
-# Or on Linux: xdg-open examples/tracking-example.html
-```
-
-Update the `API_ENDPOINT` in the HTML file to point to your server.
-
-## Project Structure
-
-```
-visitor-forensics-tracker/
-├── src/
-│   ├── index.js                    # Main server entry point
-│   ├── controllers/
-│   │   └── visitor_controller.js   # Request handlers
-│   ├── services/
-│   │   ├── forensic_service.js     # Main forensic data collection
-│   │   └── geolocation_service.js  # IP geolocation lookup
-│   ├── models/
-│   │   ├── visitor_model.js        # MongoDB visitor schema
-│   │   └── anomaly_model.js        # MongoDB anomaly schema
-│   ├── utils/
-│   │   ├── fingerprint_util.js     # Fingerprint generation
-│   │   └── ip_util.js              # IP extraction & parsing
-│   └── middleware/
-│       └── security_middleware.js  # Rate limiting & validation
-├── examples/
-│   └── tracking-example.html       # Frontend integration example
-├── .env.example                    # Environment variables template
-├── .gitignore
-├── package.json
-└── README.md
-```
-
-## What I Learned
-
-Building this was a fun dive into:
-
-- **Browser fingerprinting techniques** - Canvas, WebGL, and audio fingerprinting are surprisingly unique
-- **Network forensics** - Understanding proxy chains, IP headers, and TLS handshakes
-- **MongoDB indexes** - Especially TTL indexes for auto-cleanup
-- **Rate limiting strategies** - Balancing security with user experience
-- **Privacy concerns** - Why GDPR exists and why it's important
-
-### Limitations
-
-- **Not foolproof**: Determined attackers can evade detection
-- **API costs**: Free tier of geolocation APIs is limited (usually 1000-10,000 requests/month)
-- **Performance**: Fingerprinting on frontend adds ~500ms page load time
-- **Privacy concerns**: Some users will (rightfully) be uncomfortable with this level of tracking
-
-
-## TODO / Future Ideas
-
-- [ ] Add machine learning for bot detection
-- [ ] Create a dashboard to visualize visitor data
-- [ ] Add webhook notifications for high-severity anomalies
-- [ ] Support for multiple geolocation API providers (fallback)
-- [ ] Implement IP reputation scoring
-- [ ] Add device fingerprint stability tracking
-- [ ] Create automated reports (daily/weekly summaries)
-
-##  License
-
-MIT License 
+MIT
